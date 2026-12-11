@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   channel. The dry signal is now delayed by the reported latency and a mono input reaches both
   outputs. Changes sound at non-neutral settings: no (bypass path only; processed audio is
   unchanged).
+- **Damaged input no longer gets stuck in the DSP** (#50). A non-finite parameter value from a
+  preset or session (`"nan"`, `"inf"`) kept the output at NaN until the host re-prepared the
+  plugin; it is now ignored, and a session entry like that loads the parameter's default. Input
+  samples near the float limit overflowed the crossover filters the same way; input is now bounded
+  at +120 dBFS. The message-thread timer is stopped before the processor is torn down. Changes
+  sound at non-neutral settings: no (output for finite parameters and input below +120 dBFS is
+  unchanged).
 
 ### Security
 
