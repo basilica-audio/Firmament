@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Host bypass keeps the reported latency** (#49). In Linear Phase bass-mono mode a bypassed
+  instance passed the signal undelayed, so it ran N/2 samples (2048 at 48 kHz) early against the
+  host's delay compensation. A bypassed mono-in / stereo-out instance also muted the right
+  channel. The dry signal is now delayed by the reported latency and a mono input reaches both
+  outputs. Changes sound at non-neutral settings: no (bypass path only; processed audio is
+  unchanged).
+
 ### Security
 
 - **JUCE bumped from 8.0.14 to 8.0.18-security.** The four upstream releases since 8.0.14 are

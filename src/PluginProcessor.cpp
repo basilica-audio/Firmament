@@ -219,6 +219,9 @@ void FirmamentAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBl
 
     engine.prepare (spec);
 
+    bypassDelay.setMaximumDelayInSamples (engine.getMaximumLatencySamples());
+    bypassDelay.prepare (spec);
+
     // v0.3.0: latency is now dynamic - 0 for every minimum-phase path, N/2
     // samples while the Linear Phase bass-mono mode is commanded (the
     // codebase's first nonzero-latency stage; see LinearPhaseCrossover.h).
@@ -244,7 +247,9 @@ void FirmamentAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBl
     // directly by ThreadSanitizer; see tests/CrossThreadReprepareTests.cpp).
     {
         const std::lock_guard<std::mutex> lock (latencyReportMutex);
-        setLatencySamples (engine.getLatencySamples());
+        const auto latency = engine.getLatencySamples();
+        setLatencySamples (latency);
+        reportedLatencySamples.store (latency, std::memory_order_relaxed);
     }
 }
 
@@ -259,7 +264,10 @@ void FirmamentAudioProcessor::handleMessageThreadServicing (bool forceKernelRelo
     const std::lock_guard<std::mutex> lock (latencyReportMutex);
 
     if (engineLatency != getLatencySamples())
+    {
         setLatencySamples (engineLatency);
+        reportedLatencySamples.store (engineLatency, std::memory_order_relaxed);
+    }
 }
 
 void FirmamentAudioProcessor::releaseResources()
@@ -269,6 +277,7 @@ void FirmamentAudioProcessor::releaseResources()
 void FirmamentAudioProcessor::reset()
 {
     engine.reset();
+    bypassDelay.reset();
 }
 
 bool FirmamentAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -331,6 +340,8 @@ void FirmamentAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     engine.setWidthCompensationEnabled (widthComp->load (std::memory_order_relaxed) > 0.5f);
     engine.setMonoAuditionEnabled (monoAudition->load (std::memory_order_relaxed) > 0.5f);
 
+    runBypassDelay (buffer, false);
+
     juce::dsp::AudioBlock<float> block (buffer);
     engine.process (block);
 
@@ -343,6 +354,39 @@ void FirmamentAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     correlationMeterMidBand.store (engine.getCorrelationMidBandValue(), std::memory_order_relaxed);
     correlationMeterHighBand.store (engine.getCorrelationHighBandValue(), std::memory_order_relaxed);
     outputCorrelationMeter.store (engine.getOutputCorrelationValue(), std::memory_order_relaxed);
+}
+
+void FirmamentAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+
+    for (auto channel = getTotalNumInputChannels(); channel < getTotalNumOutputChannels(); ++channel)
+        buffer.copyFrom (channel, 0, buffer, 0, 0, buffer.getNumSamples());
+
+    runBypassDelay (buffer, true);
+}
+
+void FirmamentAudioProcessor::runBypassDelay (juce::AudioBuffer<float>& buffer, bool writeDelayed) noexcept
+{
+    const auto delay = juce::jmin (reportedLatencySamples.load (std::memory_order_relaxed),
+                                   bypassDelay.getMaximumDelayInSamples());
+    bypassDelay.setDelay (static_cast<float> (delay));
+
+    const auto numChannels = juce::jmin (buffer.getNumChannels(), getTotalNumOutputChannels());
+
+    for (int channel = 0; channel < numChannels; ++channel)
+    {
+        auto* data = buffer.getWritePointer (channel);
+
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            bypassDelay.pushSample (channel, data[i]);
+            const auto delayed = bypassDelay.popSample (channel);
+
+            if (writeDelayed)
+                data[i] = delayed;
+        }
+    }
 }
 
 //==============================================================================

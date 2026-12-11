@@ -247,6 +247,11 @@ public:
     // on every audio-thread call (see their definitions).
     int getLatencySamples() const noexcept;
 
+    // Largest value getLatencySamples() can take at the prepared sample rate.
+    // Valid after prepare(); not for the audio thread (takes the crossover's
+    // mutex).
+    int getMaximumLatencySamples() const noexcept { return linearPhase.getLatencySamples(); }
+
     // Message-thread service hook: forwards to
     // LinearPhaseCrossover::serviceMessageThreadUpdates() (coalesced FIR
     // kernel recompute + Convolution::loadImpulseResponse handoff). Called
