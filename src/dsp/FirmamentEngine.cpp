@@ -349,8 +349,23 @@ float FirmamentEngine::computeWidthCompensationTarget() const noexcept
     return 1.0f / std::sqrt (juce::jmax (1.0e-6f, a * a + b * b));
 }
 
+namespace
+{
+    // NaN/Inf become 0. Huge finite samples are bounded as well (+120 dBFS,
+    // far above any real signal): values near FLT_MAX overflow the float
+    // filter states to Inf, which then stays there.
+    float scrubInput (float sample) noexcept
+    {
+        constexpr float limit = 1.0e6f;
+        return std::isfinite (sample) ? juce::jlimit (-limit, limit, sample) : 0.0f;
+    }
+}
+
 void FirmamentEngine::setWidthPercent (float newWidthPercent)
 {
+    if (! std::isfinite (newWidthPercent))
+        return;
+
     lastWidthPercent = newWidthPercent;
     widthSmoothed.setTargetValue (newWidthPercent * 0.01f);
     widthCompGainSmoothed.setTargetValue (computeWidthCompensationTarget());
@@ -358,12 +373,18 @@ void FirmamentEngine::setWidthPercent (float newWidthPercent)
 
 void FirmamentEngine::setLowWidthPercent (float newLowWidthPercent)
 {
+    if (! std::isfinite (newLowWidthPercent))
+        return;
+
     lastLowWidthPercent = newLowWidthPercent;
     lowWidthSmoothed.setTargetValue (newLowWidthPercent * 0.01f);
 }
 
 void FirmamentEngine::setBassMonoFrequencyHz (float newFrequencyHz)
 {
+    if (! std::isfinite (newFrequencyHz))
+        return;
+
     lastBassMonoHz = newFrequencyHz;
 
     // 0 Hz (off) is deliberately never forwarded to the smoother/filter -
@@ -392,17 +413,26 @@ void FirmamentEngine::setHaasEnabled (bool shouldBeEnabled)
 
 void FirmamentEngine::setHaasTimeMs (float newHaasTimeMs)
 {
+    if (! std::isfinite (newHaasTimeMs))
+        return;
+
     lastHaasTimeMs = newHaasTimeMs;
     haasTimeMsSmoothed.setTargetValue (newHaasTimeMs);
 }
 
 void FirmamentEngine::setOutputDb (float newOutputDb)
 {
+    if (! std::isfinite (newOutputDb))
+        return;
+
     outputGain.setGainDecibels (newOutputDb);
 }
 
 void FirmamentEngine::setAutoMonoSafetyFloorDb (float newFloorDb)
 {
+    if (! std::isfinite (newFloorDb))
+        return;
+
     lastAutoMonoSafetyFloorDb = newFloorDb;
     autoMonoSafetyFloorGainSmoothed.setTargetValue (juce::Decibels::decibelsToGain (newFloorDb));
 }
@@ -420,6 +450,9 @@ void FirmamentEngine::setDecorrelateEnabled (bool shouldBeEnabled)
 
 void FirmamentEngine::setDecorrelateAmountPercent (float newAmountPercent)
 {
+    if (! std::isfinite (newAmountPercent))
+        return;
+
     lastDecorrelateAmountPercent = newAmountPercent;
     decorrelateAmountSmoothed.setTargetValue (newAmountPercent * 0.01f);
 }
@@ -442,6 +475,9 @@ void FirmamentEngine::setBassMonoMode (int newMode)
 
 void FirmamentEngine::setHighSplitFrequencyHz (float newFrequencyHz)
 {
+    if (! std::isfinite (newFrequencyHz))
+        return;
+
     lastHighSplitHz = newFrequencyHz;
 
     // Same 0 Hz "off" sentinel convention as the bass-mono crossover.
@@ -453,6 +489,9 @@ void FirmamentEngine::setHighSplitFrequencyHz (float newFrequencyHz)
 
 void FirmamentEngine::setHighWidthPercent (float newHighWidthPercent)
 {
+    if (! std::isfinite (newHighWidthPercent))
+        return;
+
     lastHighWidthPercent = newHighWidthPercent;
     highWidthSmoothed.setTargetValue (newHighWidthPercent * 0.01f);
 }
@@ -675,8 +714,8 @@ void FirmamentEngine::processChunk (juce::dsp::AudioBlock<float>& block) noexcep
     {
         for (size_t i = 0; i < numSamples; ++i)
         {
-            const auto leftSample = std::isfinite (left[i]) ? left[i] : 0.0f;
-            const auto rightSample = std::isfinite (right[i]) ? right[i] : 0.0f;
+            const auto leftSample = scrubInput (left[i]);
+            const auto rightSample = scrubInput (right[i]);
             const auto encoded = MidSideCodec::encode (leftSample, rightSample);
             lpSideIn[i] = encoded.side;
             lpMidIn[i] = encoded.mid;
@@ -719,8 +758,8 @@ void FirmamentEngine::processChunk (juce::dsp::AudioBlock<float>& block) noexcep
         // IIR filter's internal state (it would poison it indefinitely).
         // Scrubbing here keeps that failure mode local to the single bad
         // sample instead of the rest of the stream.
-        const auto leftSample = std::isfinite (left[i]) ? left[i] : 0.0f;
-        const auto rightSample = std::isfinite (right[i]) ? right[i] : 0.0f;
+        const auto leftSample = scrubInput (left[i]);
+        const auto rightSample = scrubInput (right[i]);
 
         // Correlation meters / Auto Mono Safety: leaky-integrated running
         // estimates of the plugin's *input* L/R correlation, updated every

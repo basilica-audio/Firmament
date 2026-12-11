@@ -69,6 +69,12 @@ namespace
     // of every new parameter IS the migration - version numbers exist so any
     // future non-neutral change has a hook.
     constexpr const char* stateVersionProperty = "stateVersion";
+
+    // static_cast<int> of a NaN is undefined behaviour.
+    int toChoiceIndex (float value) noexcept
+    {
+        return std::isfinite (value) ? static_cast<int> (value) : 0;
+    }
 }
 
 //==============================================================================
@@ -129,7 +135,11 @@ FirmamentAudioProcessor::FirmamentAudioProcessor()
     startTimer (50);
 }
 
-FirmamentAudioProcessor::~FirmamentAudioProcessor() = default;
+FirmamentAudioProcessor::~FirmamentAudioProcessor()
+{
+    // The Timer base is destroyed after the members the callback uses.
+    stopTimer();
+}
 
 //==============================================================================
 juce::AudioProcessorValueTreeState::ParameterLayout FirmamentAudioProcessor::createParameterLayout()
@@ -209,11 +219,11 @@ void FirmamentAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBl
     engine.setAutoMonoSafetyMultibandEnabled (autoMonoSafetyMultiband->load (std::memory_order_relaxed) > 0.5f);
     engine.setDecorrelateEnabled (decorrelateEnabled->load (std::memory_order_relaxed) > 0.5f);
     engine.setDecorrelateAmountPercent (decorrelateAmount->load (std::memory_order_relaxed));
-    engine.setDecorrelateMode (static_cast<int> (decorrelateMode->load (std::memory_order_relaxed)));
-    engine.setBassMonoMode (static_cast<int> (bassMonoMode->load (std::memory_order_relaxed)));
+    engine.setDecorrelateMode (toChoiceIndex (decorrelateMode->load (std::memory_order_relaxed)));
+    engine.setBassMonoMode (toChoiceIndex (bassMonoMode->load (std::memory_order_relaxed)));
     engine.setHighSplitFrequencyHz (highSplitFreq->load (std::memory_order_relaxed));
     engine.setHighWidthPercent (highWidth->load (std::memory_order_relaxed));
-    engine.setSafetyMode (static_cast<int> (safetyMode->load (std::memory_order_relaxed)));
+    engine.setSafetyMode (toChoiceIndex (safetyMode->load (std::memory_order_relaxed)));
     engine.setWidthCompensationEnabled (widthComp->load (std::memory_order_relaxed) > 0.5f);
     engine.setMonoAuditionEnabled (monoAudition->load (std::memory_order_relaxed) > 0.5f);
 
@@ -332,11 +342,11 @@ void FirmamentAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     engine.setAutoMonoSafetyMultibandEnabled (autoMonoSafetyMultiband->load (std::memory_order_relaxed) > 0.5f);
     engine.setDecorrelateEnabled (decorrelateEnabled->load (std::memory_order_relaxed) > 0.5f);
     engine.setDecorrelateAmountPercent (decorrelateAmount->load (std::memory_order_relaxed));
-    engine.setDecorrelateMode (static_cast<int> (decorrelateMode->load (std::memory_order_relaxed)));
-    engine.setBassMonoMode (static_cast<int> (bassMonoMode->load (std::memory_order_relaxed)));
+    engine.setDecorrelateMode (toChoiceIndex (decorrelateMode->load (std::memory_order_relaxed)));
+    engine.setBassMonoMode (toChoiceIndex (bassMonoMode->load (std::memory_order_relaxed)));
     engine.setHighSplitFrequencyHz (highSplitFreq->load (std::memory_order_relaxed));
     engine.setHighWidthPercent (highWidth->load (std::memory_order_relaxed));
-    engine.setSafetyMode (static_cast<int> (safetyMode->load (std::memory_order_relaxed)));
+    engine.setSafetyMode (toChoiceIndex (safetyMode->load (std::memory_order_relaxed)));
     engine.setWidthCompensationEnabled (widthComp->load (std::memory_order_relaxed) > 0.5f);
     engine.setMonoAuditionEnabled (monoAudition->load (std::memory_order_relaxed) > 0.5f);
 
@@ -419,7 +429,7 @@ void FirmamentAudioProcessor::setStateInformation (const void* data, int sizeInB
 
     if (xmlState != nullptr && xmlState->hasTagName (apvts.state.getType()))
     {
-        const auto state = juce::ValueTree::fromXml (*xmlState);
+        auto state = juce::ValueTree::fromXml (*xmlState);
 
         // Absent attribute => a v0.1.x/v0.2.0 state => version 1. Version 1
         // states load as-is (APVTS's tolerant load leaves every new v0.3.0
@@ -428,6 +438,16 @@ void FirmamentAudioProcessor::setStateInformation (const void* data, int sizeInB
         // tests/StateTests.cpp. The version exists so any future
         // non-neutral schema change has a transformation hook here.
         loadedStateVersion = static_cast<int> (state.getProperty (stateVersionProperty, 1));
+
+        // A damaged or hand-edited state can carry "nan"/"inf". Dropping the
+        // entry makes replaceState() restore that parameter's default.
+        for (int i = state.getNumChildren(); --i >= 0;)
+        {
+            const auto child = state.getChild (i);
+
+            if (child.hasProperty ("value") && ! std::isfinite (static_cast<double> (child.getProperty ("value"))))
+                state.removeChild (i, nullptr);
+        }
 
         apvts.replaceState (state);
     }
