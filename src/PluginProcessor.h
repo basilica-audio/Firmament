@@ -65,6 +65,11 @@ public:
 
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
+    // Host bypass: the dry signal delayed by the reported latency, so a
+    // bypassed instance stays aligned with the host's delay compensation. A
+    // mono input is copied to both outputs.
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
     //==============================================================================
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override;
@@ -140,7 +145,20 @@ public:
 private:
     void timerCallback() override { handleMessageThreadServicing(); }
 
+    // Feeds the bypass delay line with this block. With writeDelayed the
+    // buffer is replaced by the delayed signal, otherwise it is left as is.
+    void runBypassDelay (juce::AudioBuffer<float>&, bool writeDelayed) noexcept;
+
     FirmamentEngine engine;
+
+    // Sized in prepareToPlay() for the largest latency the engine can report
+    // at that sample rate. processBlock() feeds it too, so engaging bypass
+    // mid-stream continues the signal instead of starting from silence.
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> bypassDelay;
+
+    // Copy of the value last passed to setLatencySamples(), readable from the
+    // audio thread (the base class's own member is not atomic).
+    std::atomic<int> reportedLatencySamples { 0 };
 
     // Serialises setLatencySamples() calls from prepareToPlay() and
     // handleMessageThreadServicing() against each other - see both methods'

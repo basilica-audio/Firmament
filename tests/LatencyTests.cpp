@@ -240,3 +240,146 @@ TEST_CASE ("v0.3.0 latency: switching bass-mono mode mid-stream re-reports laten
     processor.handleMessageThreadServicing();
     CHECK (processor.getLatencySamples() == 0);
 }
+
+// ===========================================================================
+// Host bypass (issue #49). processBlockBypassed() must keep the reported
+// latency and must not drop the right channel of a mono-in instance.
+
+namespace
+{
+    // Distinct, non-repeating value per absolute sample position and channel.
+    float bypassProbe (int position, int channel)
+    {
+        return std::sin (0.013f * static_cast<float> (position) + static_cast<float> (channel))
+               * (0.25f + 0.5f * static_cast<float> (position % 997) / 997.0f);
+    }
+
+    void fillBypassProbe (juce::AudioBuffer<float>& buffer, int startPosition)
+    {
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+                buffer.setSample (ch, i, bypassProbe (startPosition + i, ch));
+    }
+}
+
+TEST_CASE ("Bypass delays the dry signal by exactly the reported latency, also when engaged mid-stream", "[latency][bypass]")
+{
+    constexpr int blockSize = 512;
+
+    for (const auto rate : { 48000.0, 192000.0 })
+    {
+        FirmamentAudioProcessor processor;
+        setChoiceParam (processor, ParamIDs::bassMonoFreq, 120.0f);
+        setChoiceParam (processor, ParamIDs::bassMonoMode, 2.0f); // Linear Phase
+        processor.prepareToPlay (rate, blockSize);
+
+        const auto latency = processor.getLatencySamples();
+        REQUIRE (latency == expectedLinearPhaseLatency (rate));
+
+        juce::AudioBuffer<float> buffer (2, blockSize);
+        juce::MidiBuffer midi;
+        int position = 0;
+
+        // Active blocks first: they must fill the bypass delay line.
+        while (position < latency + blockSize)
+        {
+            fillBypassProbe (buffer, position);
+            processor.processBlock (buffer, midi);
+            position += blockSize;
+        }
+
+        float worstError = 0.0f;
+
+        for (int block = 0; block < 40; ++block)
+        {
+            fillBypassProbe (buffer, position);
+            processor.processBlockBypassed (buffer, midi);
+
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < blockSize; ++i)
+                    worstError = std::max (worstError,
+                                           std::abs (buffer.getSample (ch, i) - bypassProbe (position + i - latency, ch)));
+
+            position += blockSize;
+        }
+
+        CAPTURE (rate, latency, worstError);
+        CHECK (worstError == 0.0f);
+    }
+}
+
+TEST_CASE ("Bypass follows a mid-stream latency change and is a bit-exact pass-through at zero latency", "[latency][bypass]")
+{
+    constexpr int blockSize = 256;
+
+    FirmamentAudioProcessor processor;
+    setChoiceParam (processor, ParamIDs::bassMonoFreq, 120.0f);
+    processor.prepareToPlay (48000.0, blockSize);
+
+    juce::AudioBuffer<float> buffer (2, blockSize);
+    juce::MidiBuffer midi;
+    int position = 0;
+
+    fillBypassProbe (buffer, position);
+    processor.processBlockBypassed (buffer, midi);
+
+    for (int i = 0; i < blockSize; ++i)
+        REQUIRE (buffer.getSample (1, i) == bypassProbe (i, 1));
+
+    position += blockSize;
+
+    setChoiceParam (processor, ParamIDs::bassMonoMode, 2.0f);
+    fillBypassProbe (buffer, position);
+    processor.processBlock (buffer, midi);
+    position += blockSize;
+    processor.handleMessageThreadServicing();
+
+    const auto latency = processor.getLatencySamples();
+    REQUIRE (latency == expectedLinearPhaseLatency (48000.0));
+
+    float worstError = 0.0f;
+
+    for (int block = 0; block < 32; ++block)
+    {
+        fillBypassProbe (buffer, position);
+        processor.processBlockBypassed (buffer, midi);
+
+        if (position >= latency)
+            for (int i = 0; i < blockSize; ++i)
+                worstError = std::max (worstError,
+                                       std::abs (buffer.getSample (0, i) - bypassProbe (position + i - latency, 0)));
+
+        position += blockSize;
+    }
+
+    CHECK (worstError == 0.0f);
+}
+
+TEST_CASE ("Bypass of a mono-in / stereo-out instance puts the input on both outputs", "[latency][bypass][busconfig]")
+{
+    constexpr int blockSize = 512;
+
+    FirmamentAudioProcessor processor;
+
+    juce::AudioProcessor::BusesLayout layout;
+    layout.inputBuses.add (juce::AudioChannelSet::mono());
+    layout.outputBuses.add (juce::AudioChannelSet::stereo());
+    REQUIRE (processor.setBusesLayout (layout));
+
+    processor.prepareToPlay (48000.0, blockSize);
+
+    juce::AudioBuffer<float> buffer (2, blockSize);
+    juce::MidiBuffer midi;
+    buffer.clear();
+
+    for (int i = 0; i < blockSize; ++i)
+        buffer.setSample (0, i, bypassProbe (i, 0));
+
+    processor.processBlockBypassed (buffer, midi);
+
+    for (int i = 0; i < blockSize; ++i)
+    {
+        REQUIRE (buffer.getSample (0, i) == bypassProbe (i, 0));
+        REQUIRE (buffer.getSample (1, i) == bypassProbe (i, 0));
+    }
+}
