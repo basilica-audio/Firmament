@@ -20,9 +20,9 @@ Firmament is a Mid/Side stereo widener and imager built on JUCE 8, aimed at givi
 - **Bass Mono Freq / Low Width** - optional crossover (0-500 Hz, 0 = off) that splits the Side channel into independently-scaled low and high bands: Low Width (0-200%, default 0%) governs the low band, Width governs the high band. At the Low Width default, this is a classic "bass mono" utility that keeps sub-bass centered while Width still affects everything above the crossover
 - **Auto Mono Safety** - optional automatic Side attenuation, driven by a running input-correlation estimate, that reins in the stereo image whenever the source is heavily out-of-phase - a safety net on top of Width/Low Width that never touches Mid, so it can never break the mono-compatibility guarantee below
 - **Haas Mode** - optional alternative widening technique (0-40 ms Right-channel delay after M/S decode) that can add a sense of width even to genuinely mono-compatible material, at the cost of the exact mono-sum guarantee the rest of the plugin provides - off by default, documented clearly as a deliberate trade-off
-- **Zero latency** - no oversampling or FIR stage anywhere in the chain; the bass-mono/multiband crossover is a zero-latency Linkwitz-Riley (TPT) structure, and Haas Mode's delay is an intentional relative channel offset rather than a reportable processing artifact, so `getLatencySamples()` is always 0
+- **Zero latency, except Linear Phase** - the crossovers are zero-latency Linkwitz-Riley (TPT) filters and Haas Mode's delay is an intentional relative channel offset, so Classic and Phase Matched Bass Mono report 0 samples. Linear Phase Bass Mono reports N/2 samples (2048 at 48 kHz) and the host compensates it, also while the plugin is bypassed
 - **Mono-safe by construction** (Width/Low Width/Auto Mono Safety path) - because only the Side channel is ever touched by those three controls, the mono downmix of the output is provably identical to the mono downmix of the input at any setting (see [`docs/architecture.md`](docs/architecture.md)); Haas Mode is the sole, clearly-documented exception
-- **Correlation/phase estimate** - a running input-correlation value is computed and exposed (`FirmamentAudioProcessor::getCorrelationMeterValue()`) for a future GUI meter; DSP-complete, visual meter widget is a later milestone
+- **Correlation/phase estimate** - a running input-correlation value is computed and exposed (`FirmamentAudioProcessor::getCorrelationMeterValue()`) for a future GUI meter; the visual meter widget is part of the GUI milestone
 - **Output** - output trim, -24 dB to +24 dB
 - Full state save/recall via `AudioProcessorValueTreeState`
 
@@ -61,9 +61,9 @@ Full musical description of each parameter: [`docs/manual.md`](docs/manual.md).
 |---|---|---|
 | M0 | Bootstrap - project skeleton, CI, docs | Done |
 | M1 | DSP completion - multiband width, Auto Mono Safety, correlation meter (DSP), Haas Mode, broadened test coverage | Done |
-| M2 | Presets & state recall - factory presets, full non-parameter state | Planned |
-| M3 | Custom GUI & accessibility - vector-drawn LookAndFeel, correlation meter widget, keyboard/screen-reader support | Planned |
-| M4 | Release engineering - signing, notarization, installers, v1.0.0 | Planned |
+| M2 | Presets & state recall - factory presets, full non-parameter state | Done |
+| M3 | Custom GUI & accessibility - LookAndFeel, correlation meter widget, keyboard/screen-reader support | In progress |
+| M4 | Release engineering - signing, notarization, installers, v1.0.0 | In progress (signed macOS builds ship; v1.0.0 pending) |
 <!-- ==END BODY== -->
 
 ## Documentation
